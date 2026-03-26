@@ -3,7 +3,8 @@ require('dotenv').config();
 
 const express = require('express');
 const WhatsappCloud = require('./index.js');
-const { getCompanyData } = require('./services/s3Excel.js');
+const { getPolicyData } = require('./services/mongoPolicies.js');
+const { getMongoProductData } = require('./services/mongoProducts.js');
 const { askClaude } = require('./services/claudeAI.js');
 
 const app = express();
@@ -106,11 +107,16 @@ async function handleIncomingMessage(body) {
     await Whatsapp.markMessageAsRead({ message_id: messageId }).catch(() => {});
 
     try {
-        // 1. Get company data from S3 (cached, refreshes every 10 minutes)
-        const companyData = await getCompanyData(customerText);
+        // 2. FETCH CONTEXT (Parallel from MongoDB: Products AND Policies)
+        const [policyData, productData] = await Promise.all([
+            getPolicyData(customerText).catch(() => ''),
+            getMongoProductData(customerText).catch(() => '')
+        ]);
 
-        // 2. Ask Claude with the company data + customer question
-        const claudeReply = await askClaude(companyData, customerName, customerText);
+        const combinedContext = `${policyData}\n\n${productData}`.trim();
+
+        // 2. Ask Claude with the combined company data + customer question
+        const claudeReply = await askClaude(combinedContext, customerName, customerText);
 
         // 3. Send Claude's reply back to the customer on WhatsApp
         await Whatsapp.sendText({
